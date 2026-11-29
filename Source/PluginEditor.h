@@ -1,13 +1,12 @@
 #pragma once
 #include "PluginProcessor.h"
 
-// Layout is drawn on a fixed 1000 x 934 canvas and scaled to the window (see StyrEditor).
+// Layout is drawn on a fixed 1000 x 900 canvas and scaled to the window (see StyrEditor).
 namespace ui
 {
 using namespace juce;
-constexpr int kW = 1000, kH = 934;
+constexpr int kW = 1000, kH = 900;
 inline Font monoFont(float h)  { return Font(FontOptions("Courier New", h, Font::bold)); }
-inline Font serifFont(float h) { return Font(FontOptions("Times New Roman", h, Font::plain)); }
 static const Colour cream(0xffd9d3c3), amber(0xffffb347);
 
 //==============================================================================
@@ -84,37 +83,63 @@ struct StyrLnF : LookAndFeel_V4
 };
 
 //==============================================================================
-// Rotary knob + name + percentage. 'diameter' is the knob body size in canvas pixels.
+// PITCH slider (cents). Drag: 500 px for the full +/-2400 cents, Shift = 4x finer. Mouse wheel: 10 cents, Shift = 1 cent.
+struct CentsSlider : Slider
+{
+    void mouseDown(const MouseEvent& e) override { Slider::mouseDown(e); acc = getValue(); lastY = e.position.y; }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        const double px = e.mods.isShiftDown() ? 2000.0 : 500.0;
+        acc = jlimit(getMinimum(), getMaximum(), acc + (double) (lastY - e.position.y) / px * (getMaximum() - getMinimum()));
+        lastY = e.position.y;
+        setValue(acc, sendNotificationSync);
+    }
+    void mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& w) override
+    {
+        if (w.deltaY == 0.0f) return;
+        setValue(getValue() + (w.deltaY > 0.0f ? 1.0 : -1.0) * (e.mods.isShiftDown() ? 1.0 : 10.0), sendNotificationSync);
+    }
+    double acc = 0.0; float lastY = 0.0f;
+};
+
+//==============================================================================
+// Rotary knob + name + value (percent, or cents for PITCH). 'diameter' is the knob body size in canvas pixels.
 class Knob : public Component
 {
 public:
     std::function<void(String)> onTouch;
 
-    Knob(StyrProcessor& p, const String& id, const String& name, bool light = false, float diameter = 39.0f) : label(name)
+    Knob(StyrProcessor& p, const String& id, const String& name, bool light = false, float diameter = 39.0f, bool cents = false)
+        : label(name), isCents(cents)
     {
-        s.setSliderStyle(Slider::RotaryVerticalDrag);
-        s.setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
-        s.setMouseDragSensitivity(220);
-        s.getProperties().set("cream", light);
-        s.getProperties().set("d", (double) diameter);
-        addAndMakeVisible(s);
-        att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(p.apvts, id, s);
+        if (cents) s = std::make_unique<CentsSlider>(); else s = std::make_unique<Slider>();
+        s->setSliderStyle(Slider::RotaryVerticalDrag);
+        s->setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
+        s->setMouseDragSensitivity(220);
+        s->getProperties().set("cream", light);
+        s->getProperties().set("d", (double) diameter);
+        addAndMakeVisible(*s);
+        att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(p.apvts, id, *s);
         auto* prm = p.apvts.getParameter(id);
-        s.setDoubleClickReturnValue(true, prm->convertFrom0to1(prm->getDefaultValue()));
-        s.onValueChange = [this] { repaint(); if (onTouch) onTouch(label + " " + pctText()); };
+        s->setDoubleClickReturnValue(true, prm->convertFrom0to1(prm->getDefaultValue()));
+        s->onValueChange = [this] { repaint(); if (onTouch) onTouch(label + " " + valueText()); };
     }
-    void resized() override { s.setBounds(getLocalBounds().withTrimmedBottom(28)); }
+    void resized() override { s->setBounds(getLocalBounds().withTrimmedBottom(28)); }
     void paint(Graphics& g) override
     {
         auto b = getLocalBounds();
         g.setFont(monoFont(11.0f)); g.setColour(cream);
         g.drawText(label, b.removeFromBottom(28).removeFromTop(14), Justification::centred);
         g.setFont(monoFont(12.0f)); g.setColour(amber);
-        g.drawText(pctText(), getLocalBounds().removeFromBottom(14), Justification::centred);
+        g.drawText(valueText(), getLocalBounds().removeFromBottom(14), Justification::centred);
     }
 private:
-    String pctText() const { return String((int) std::round(s.getValue())) + "%"; }
-    String label; Slider s; std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
+    String valueText() const
+    {
+        const int v = (int) std::round(s->getValue());
+        return isCents ? String(v > 0 ? "+" : "") + String(v) + "c" : String(v) + "%";
+    }
+    String label; bool isCents; std::unique_ptr<Slider> s; std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> att;
 };
 
 //==============================================================================
@@ -426,7 +451,7 @@ public:
         static const char* bLbl[]    = { "REV", "FREEZE", "LOOP", "GRAIN" };
         const String S = String::charToString("ABC"[s]);
         drop.onTouch = [S, touch](String t) { touch("SLOT " + S + " " + t); };
-        for (int i = 0; i < 6; ++i) add(p, slotId(s, mainIds[i]), mainLbl[i], S, touch);
+        for (int i = 0; i < 6; ++i) add(p, slotId(s, mainIds[i]), mainLbl[i], S, touch, i == 4);   // PITCH (cents)
         for (int i = 0; i < 4; ++i) add(p, slotId(s, gIds[i]), gLbl[i], S, touch);
         for (int i = 0; i < 4; ++i) add(p, slotId(s, eIds[i]), eLbl[i], S, touch);
         for (int i = 0; i < 4; ++i)
@@ -463,9 +488,9 @@ public:
         g.fillEllipse(x - 4.5f, y - 4.5f, 9.0f, 9.0f);
     }
 private:
-    void add(StyrProcessor& p, const String& id, const String& lbl, const String& S, std::function<void(String)> touch)
+    void add(StyrProcessor& p, const String& id, const String& lbl, const String& S, std::function<void(String)> touch, bool cents = false)
     {
-        auto k = std::make_unique<Knob>(p, id, lbl);
+        auto k = std::make_unique<Knob>(p, id, lbl, false, 39.0f, cents);
         k->onTouch = [S, touch](String t) { touch("SLOT " + S + " " + t); };
         addAndMakeVisible(*k); knobs.push_back(std::move(k));
     }
@@ -491,7 +516,7 @@ public:
             mix[s] = std::make_unique<Knob>(p, "mix_" + String::charToString("abc"[s]), "MIX " + String::charToString("ABC"[s]), true, 76.0f);
             mix[s]->onTouch = touch; addAndMakeVisible(*mix[s]);
         }
-        insanity = std::make_unique<Knob>(p, "insanity", "INSANITY", true, 92.0f); insanity->onTouch = touch; addAndMakeVisible(*insanity);
+        insanity = std::make_unique<Knob>(p, "insanity", "INSANITY", true, 82.0f); insanity->onTouch = touch; addAndMakeVisible(*insanity);
         output = std::make_unique<Knob>(p, "output", "OUTPUT", false, 66.0f);      output->onTouch = touch;   addAndMakeVisible(*output);
         addAndMakeVisible(crt);
         addAndMakeVisible(envScope);
@@ -522,12 +547,12 @@ public:
         envScope.setBounds(360, 272, 244, 82);
         for (int i = 0; i < 3; ++i)
         {
-            panels[i]->setBounds(20 + i * 323, 432, ControllerPanel::W, ControllerPanel::H);
-            mix[i]->setBounds(652 + i * 104, 36, 104, 153);
+            panels[i]->setBounds(20 + i * 323, 398, ControllerPanel::W, ControllerPanel::H);
+            mix[i]->setBounds(652 + i * 104, 36, 104, 136);
         }
-        output->setBounds(652, 195, 104, 153);
-        insanity->setBounds(756, 195, 208, 153);
-        for (int i = 0; i < 4; ++i) btns[i].setBounds(652 + i * 79, 354, 75, 38);
+        output->setBounds(652, 178, 104, 136);
+        insanity->setBounds(756, 178, 208, 136);
+        for (int i = 0; i < 4; ++i) btns[i].setBounds(652 + i * 79, 320, 75, 38);
     }
 
     void paint(Graphics& g) override
@@ -536,46 +561,33 @@ public:
         g.setGradientFill(ColourGradient(Colour(0xff2a211a), all.getCentreX(), 0.0f, Colour(0xff0e0c0a), all.getCentreX(), all.getBottom(), false)); g.fillAll();
 
         // wooden TV cabinet
-        const Rectangle<float> tv(12, 12, 976, 404);
+        const Rectangle<float> tv(12, 12, 976, 370);
         g.setGradientFill(ColourGradient(Colour(0xff8b6b45), tv.getX(), tv.getY(), Colour(0xff4a331c), tv.getRight(), tv.getBottom(), false));
         g.fillRoundedRectangle(tv, 22.0f);
         Random rnd(7); g.setColour(Colours::black.withAlpha(0.07f));
-        for (int i = 0; i < 80; ++i) { const float y = 14.0f + rnd.nextFloat() * 400.0f; g.drawLine(16.0f, y, 984.0f, y + rnd.nextFloat() * 3.0f, 1.0f); }
+        for (int i = 0; i < 80; ++i) { const float y = 14.0f + rnd.nextFloat() * 366.0f; g.drawLine(16.0f, y, 984.0f, y + rnd.nextFloat() * 3.0f, 1.0f); }
         g.setColour(Colours::white.withAlpha(0.18f)); g.drawRoundedRectangle(tv.reduced(1.0f), 22.0f, 1.5f);
 
-        // bezel around the glass, with the small brand plate underneath
-        const Rectangle<float> bez(24, 24, 604, 380);
+        // bezel around the glass
+        const Rectangle<float> bez(24, 24, 604, 346);
         g.setColour(Colour(0xff111111)); g.fillRoundedRectangle(bez, 18.0f);
         g.setColour(Colours::white.withAlpha(0.12f)); g.drawRoundedRectangle(bez.reduced(0.5f), 18.0f, 1.0f);
         g.setColour(Colours::white.withAlpha(0.05f)); g.fillRoundedRectangle(36.0f, 258.0f, 580.0f, 100.0f, 8.0f);   // layer envelope strip
         g.setColour(Colour(0xffc9a35b)); g.setFont(monoFont(11.0f)); g.drawText("LAYER ENVELOPE", 48, 261, 240, 14, Justification::centredLeft);
-        nameplate(g, { 280, 370, 92, 24 });
 
         // side panel
-        const Rectangle<float> side(640, 24, 336, 380);
+        const Rectangle<float> side(640, 24, 336, 346);
         g.setGradientFill(ColourGradient(Colour(0xff2b2b2b), 0.0f, side.getY(), Colour(0xff1a1a1a), 0.0f, side.getBottom(), false));
         g.fillRoundedRectangle(side, 14.0f);
 
         // deck
-        const Rectangle<float> deck(12, 424, 976, 498);
+        const Rectangle<float> deck(12, 390, 976, 498);
         g.setGradientFill(ColourGradient(Colour(0xffd6ccb5), 0.0f, deck.getY(), Colour(0xffa39a84), 0.0f, deck.getBottom(), false));
         g.fillRoundedRectangle(deck, 16.0f);
-        g.setColour(Colours::white.withAlpha(0.5f)); g.drawLine(30.0f, 426.0f, 970.0f, 426.0f, 2.0f);
+        g.setColour(Colours::white.withAlpha(0.5f)); g.drawLine(30.0f, 392.0f, 970.0f, 392.0f, 2.0f);
     }
 
 private:
-    void nameplate(Graphics& g, Rectangle<float> r)                       // small and low-contrast on purpose
-    {
-        g.setColour(Colours::black.withAlpha(0.45f)); g.fillRoundedRectangle(r.translated(0.0f, 1.0f), 4.0f);
-        g.setGradientFill(ColourGradient(Colour(0xff8d9096), 0.0f, r.getY(), Colour(0xff62656b), 0.0f, r.getBottom(), false));
-        g.fillRoundedRectangle(r, 4.0f);
-        g.setColour(Colours::white.withAlpha(0.22f)); g.drawRoundedRectangle(r.reduced(0.5f), 3.5f, 1.0f);
-        g.setFont(serifFont(20.0f));
-        const auto t = r.toNearestInt();
-        g.setColour(Colours::white.withAlpha(0.22f)); g.drawText("styr", t.translated(0, 1), Justification::centred);
-        g.setColour(Colour(0xff3b3e44));              g.drawText("styr", t, Justification::centred);
-    }
-
     StyrProcessor& proc; CrtScreen crt; EnvScope envScope;
     std::unique_ptr<Knob> layerEnv[4];
     std::unique_ptr<ControllerPanel> panels[3]; std::unique_ptr<Knob> mix[3], insanity, output;

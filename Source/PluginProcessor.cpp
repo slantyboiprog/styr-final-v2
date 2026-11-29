@@ -4,7 +4,7 @@ using namespace juce;
 
 static const char* kFloatIds[]   = { "frag", "scatter", "morph", "smear", "pitch", "tone", "gsize", "grate", "gpos", "gspray", "start", "end", "atk", "dec", "sus", "rel" };
 static const char* kFloatNames[] = { "Frag", "Scatter", "Morph", "Smear", "Pitch", "Tone", "Grain Size", "Grain Rate", "Grain Pos", "Grain Spray", "Start", "End", "Attack", "Decay", "Sustain", "Release" };
-static const float kFloatDef[]   = { 35, 20, 50, 25, 50, 50, 40, 55, 30, 20, 0, 100, 0, 40, 100, 50 };
+static const float kFloatDef[]   = { 35, 20, 50, 25, 0, 50, 40, 55, 30, 20, 0, 100, 0, 40, 100, 50 };
 static const char* kMasterIds[]  = { "m_atk", "m_dec", "m_sus", "m_rel" };
 static const char* kMasterNames[]= { "Layer Attack", "Layer Decay", "Layer Sustain", "Layer Release" };
 static const float kMasterDef[]  = { 0, 40, 100, 40 };
@@ -24,7 +24,14 @@ AudioProcessorValueTreeState::ParameterLayout StyrProcessor::createLayout()
     for (int s = 0; s < 3; ++s)
     {
         const String S = String::charToString("ABC"[s]);
-        for (int i = 0; i < 16; ++i) p.emplace_back(pct(slotId(s, kFloatIds[i]), S + " " + kFloatNames[i], kFloatDef[i]));
+        for (int i = 0; i < 16; ++i)
+        {
+            if (i == 4)                                                  // PITCH is in musical cents: 100 cents = 1 semitone, +/-2400 = two octaves
+                p.emplace_back(new AudioParameterFloat(ParameterID { slotId(s, kFloatIds[i]), 1 }, S + " Pitch", NormalisableRange<float>(-2400.0f, 2400.0f, 1.0f), 0.0f,
+                    AudioParameterFloatAttributes().withLabel("cents").withStringFromValueFunction([](float v, int) { const int c = (int) std::round(v); return String(c > 0 ? "+" : "") + String(c) + " ct"; })));
+            else
+                p.emplace_back(pct(slotId(s, kFloatIds[i]), S + " " + kFloatNames[i], kFloatDef[i]));
+        }
         for (int i = 0; i < 4; ++i)  p.emplace_back(new AudioParameterBool(ParameterID { slotId(s, kBoolIds[i]), 1 }, S + " " + kBoolNames[i], false));
         p.emplace_back(pct("mix_" + String::charToString("abc"[s]), "Mix " + S, mixDef[s]));
     }

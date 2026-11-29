@@ -66,7 +66,7 @@ struct Adsr
 // All values 0..1 (the UI shows them as percentages)
 struct SlotParams
 {
-    float frag = 0, scatter = 0, morph = 0.5f, smear = 0, pitch = 0.5f, tone = 0.5f;
+    float frag = 0, scatter = 0, morph = 0.5f, smear = 0, pitch = 0.0f, tone = 0.5f;   // pitch = semitone offset (the PITCH knob is in cents, +/-2400)
     float gsize = 0.4f, grate = 0.5f, gpos = 0.3f, gspray = 0.2f, mix = 1.0f;
     float start = 0.0f, end = 1.0f;     // trim region of the one-shot (fraction of its length)
     EnvCoef env;                        // this slot's ADSR
@@ -272,7 +272,7 @@ struct Voice
         {
             if (! cur[i] || sp[i].mix < 0.001f || slotEnv[i].stage == Adsr::Off) continue;
             const float se = slotEnv[i].tick(sp[i].env);
-            const double semis = ((double) sp[i].pitch - 0.5) * 48.0 + (double) (note - 60);   // +/-24 st
+            const double semis = (double) sp[i].pitch + (double) (note - 60);   // PITCH (cents / 100) + MIDI note, C3 = original pitch
             const double ratio = std::exp2(semis / 12.0) * cur[i]->sr / sr;
             acc[i] += me * se * vel * sv[i].process(*cur[i], sp[i], ratio, sr, rng);
             alive = alive || (sv[i].alive(sp[i]) && slotEnv[i].stage != Adsr::Off);
